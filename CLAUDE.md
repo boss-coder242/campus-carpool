@@ -42,6 +42,7 @@ mirrored in `supabase/migrations/`. Run in order:
 | `09_ride_requests_and_rls` | ride_requests table + RLS — the reverse board |
 | `10_vehicle_and_public_profile` | rides.car_model/car_color, public_profiles.created_at |
 | `11_booking_approval_and_reviews` | instant_book, passenger status, respond_booking, review comments |
+| `12_realtime_publication` | replica identity + supabase_realtime for live seats/bookings |
 | `99_scratch_debug` | throwaway queries — reuse, never rename |
 
 ### Schema
@@ -100,6 +101,8 @@ reports           id, reporter_id, reported_id, reason, ride_id, created_at
 ```
 src/
   supabaseClient.js   Supabase client + isAllowedEmail() + ALLOWED_DOMAIN
+  useTableRealtime.js postgres_changes hook + debounce
+  LiveNotices.jsx     in-app toasts for joins / booking replies
   Landing.jsx         pre-login marketing splash — decorative, all CTAs lead into AuthFlow
   AuthFlow.jsx        landing + 3-step auth gate, wraps the app
   App.jsx             <AuthFlow><Shell/></AuthFlow> — bottom tab-bar shell
@@ -175,9 +178,9 @@ the *driver's* number, but the driver only sees people they accepted.
 
 ## Next up
 
-1. Realtime seat updates (Supabase channels) so the feed reflects joins live.
-2. Admin/moderation view over `reports` (service-role dashboard, not client).
-3. Push/email notification when your ride fills or someone joins.
+1. Admin/moderation view over `reports` (service-role dashboard, not client).
+2. Push/email notification when your ride fills or someone joins (in-app toasts already fire on join/approval).
+3. ID verification for women-only rides — gender is currently self-set.
 
 ## Style notes
 

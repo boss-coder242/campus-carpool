@@ -4,6 +4,7 @@ import RidesFeed from "./RidesFeed";
 import PostRide from "./PostRide";
 import MyRides from "./MyRides";
 import Profile from "./Profile";
+import LiveNotices from "./LiveNotices";
 
 /* Inline stroke icons — no icon dependency, inherit currentColor. */
 const Icon = ({ d, filled }) => (
@@ -41,6 +42,7 @@ function Shell() {
   return (
     <div className="app-shell">
       <style>{css}</style>
+      <LiveNotices />
 
       <main className="app-main">
         {tab === "rides" && <RidesFeed onOffer={offerFor} />}

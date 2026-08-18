@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { supabase } from "./supabaseClient";
 import UserProfile from "./UserProfile";
+import { debounce, useTableRealtime } from "./useTableRealtime";
 
 /*
   My Rides — two lenses on the same person:
@@ -113,6 +114,10 @@ export default function MyRides() {
 
   useEffect(() => { load(); }, []);
 
+  const refreshMine = useMemo(() => debounce(() => load({ quiet: true }), 350), []);
+  useTableRealtime(["rides", "ride_passengers", "ride_requests"], () => refreshMine());
+  useEffect(() => () => refreshMine.cancel(), [refreshMine]);
+
   async function toggleContacts(rideId) {
     setMessage("");
     const next = new Set(openC);
@@ -127,8 +132,8 @@ export default function MyRides() {
     next.add(rideId); setOpenC(next);
   }
 
-  async function load() {
-    setLoading(true);
+  async function load({ quiet } = {}) {
+    if (!quiet) setLoading(true);
     const { data: { user } } = await supabase.auth.getUser();
     const uid = user?.id ?? null;
     setMe(uid);

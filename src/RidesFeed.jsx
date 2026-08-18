@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { supabase } from "./supabaseClient";
 import { CAMPUS_LOCATIONS } from "./locations";
 import UserProfile from "./UserProfile";
+import { debounce, useTableRealtime } from "./useTableRealtime";
 
 export default function RidesFeed({ onOffer }) {
   const [view, setView] = useState("rides"); // rides | requests
@@ -36,6 +37,23 @@ export default function RidesFeed({ onOffer }) {
     loadRequests();
   }, []);
 
+  const refreshFeed = useMemo(
+    () => debounce((table) => {
+      if (table === "ride_requests") loadRequests();
+      else {
+        loadRides({ quiet: true });
+        loadMyseats();
+      }
+    }, 350),
+    [],
+  );
+
+  useTableRealtime(["rides", "ride_requests", "ride_passengers"], (payload) => {
+    refreshFeed(payload.table);
+  });
+
+  useEffect(() => () => refreshFeed.cancel(), [refreshFeed]);
+
   // Riders are fetched separately rather than embedded — PostgREST can't
   // always infer the FK through the public_profiles view (see CLAUDE.md).
   async function loadRequests() {
@@ -69,8 +87,8 @@ export default function RidesFeed({ onOffer }) {
     loadRequests();
   }
 
-  async function loadRides() {
-    setLoading(true);
+  async function loadRides({ quiet } = {}) {
+    if (!quiet) setLoading(true);
     const { data, error } = await supabase
       .from("rides")
       .select(`
@@ -186,7 +204,7 @@ export default function RidesFeed({ onOffer }) {
             {showingRides && !searched
               ? "Search a route to see who's driving."
               : loading && showingRides ? "Loading…"
-              : `${count} ${showingRides ? "ride" : "request"}${count === 1 ? "" : "s"} ${showingRides ? "available" : "open"}`}
+              : `${count} ${showingRides ? "ride" : "request"}${count === 1 ? "" : "s"} ${showingRides ? "available" : "open"} · live`}
           </p>
         </div>
         <button className="rf-refresh" onClick={loadRides} aria-label="Refresh">
