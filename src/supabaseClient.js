@@ -5,16 +5,30 @@ import { createClient } from "@supabase/supabase-js";
 // auth.users (see CLAUDE.md).
 export const ALLOWED_DOMAIN = "chitkara.edu.in";
 
-const url = import.meta.env.VITE_SUPABASE_URL;
-const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
-
-if (!url || !anonKey) {
+function missingEnv() {
   throw new Error(
-    "Missing VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY. Add them to .env and restart the dev server."
+    "Missing VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY. Add them to .env and restart the dev server.",
   );
 }
 
-export const supabase = createClient(url, anonKey);
+function createSupabase() {
+  const url = import.meta.env.VITE_SUPABASE_URL;
+  const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+  if (!url || !anonKey) missingEnv();
+  return createClient(url, anonKey);
+}
+
+// Lazy so `vite build` without .env does not DCE the whole app (a top-level
+// throw is treated as unreachable code by the minifier). Runtime still fails
+// on the first call if the keys are missing.
+let _client;
+export const supabase = new Proxy({}, {
+  get(_target, prop) {
+    _client ??= createSupabase();
+    const value = _client[prop];
+    return typeof value === "function" ? value.bind(_client) : value;
+  },
+});
 
 // TESTING: set back to true before real students use this, so only
 // @chitkara.edu.in emails are accepted. false = allow any email.
