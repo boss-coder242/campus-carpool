@@ -184,6 +184,9 @@ export default function PostRide({ onPosted, prefill, onPrefillUsed }) {
             </div>
           )}
         </div>
+        {offering && (
+          <p className="pr-hint">Riders pay a 10% platform fee to unlock your number. They still pay you this amount separately.</p>
+        )}
 
         {offering && (
           <>

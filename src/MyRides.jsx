@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { supabase } from "./supabaseClient";
 import UserProfile from "./UserProfile";
 import { debounce, useTableRealtime } from "./useTableRealtime";
+import { loadRazorpay, platformFeeRupees, riderNeedsFee } from "./platformFee";
 
 /*
   My Rides — two lenses on the same person:
@@ -141,7 +142,7 @@ export default function MyRides() {
     const [drv, rid] = await Promise.all([
       supabase.from("rides").select("*").eq("driver_id", uid).order("date", { ascending: false }),
       supabase.from("ride_passengers")
-        .select("ride_id, left_at, status, ride:rides(*)")
+        .select("id, ride_id, left_at, status, fee_paid_at, ride:rides(*)")
         .eq("user_id", uid)
         .order("joined_at", { ascending: false }),
     ]);
@@ -213,6 +214,68 @@ export default function MyRides() {
     load();
   }
 
+  async function payFee(rideId) {
+    setMessage("");
+    setBusyKey("pay" + rideId);
+    const { data, error } = await supabase.functions.invoke("create-razorpay-order", {
+      body: { ride_id: rideId },
+    });
+    if (error) {
+      setBusyKey(null);
+      setMessage(data?.error || error.message || "Could not start payment.");
+      return;
+    }
+    if (data?.error) {
+      setBusyKey(null);
+      setMessage(data.error);
+      return;
+    }
+    if (data?.already_paid) {
+      setBusyKey(null);
+      setMessage("You're all set. You can contact the driver now.");
+      load({ quiet: true });
+      return;
+    }
+
+    try {
+      const Razorpay = await loadRazorpay();
+      const rzp = new Razorpay({
+        key: data.key_id || import.meta.env.VITE_RAZORPAY_KEY_ID,
+        amount: data.amount,
+        currency: "INR",
+        name: "Campus Carpool",
+        description: `₹${data.fee_rupees} platform fee — you still pay the driver the seat price`,
+        order_id: data.order_id,
+        theme: { color: "#0a0a0b" },
+        handler: async (res) => {
+          const { data: v, error: vErr } = await supabase.functions.invoke(
+            "verify-razorpay-payment",
+            { body: res },
+          );
+          setBusyKey(null);
+          if (vErr || v?.error) {
+            setMessage("If rupees left your account, wait a few seconds — we're confirming it.");
+            load({ quiet: true });
+            return;
+          }
+          setMessage("Fee paid. You can contact the driver now.");
+          load({ quiet: true });
+        },
+        modal: {
+          ondismiss: () => setBusyKey(null),
+        },
+      });
+      rzp.on("payment.failed", (resp) => {
+        setBusyKey(null);
+        setMessage(resp?.error?.description || "Payment failed. Try again.");
+      });
+      rzp.open();
+    } catch (e) {
+      setBusyKey(null);
+      setMessage(e.message || "Could not open checkout.");
+    }
+  }
+
   async function leaveRide(id) {
     setMessage(""); setBusyKey("leave" + id);
     const { error } = await supabase.rpc("leave_ride", { p_ride_id: id });
@@ -281,6 +344,12 @@ export default function MyRides() {
       <style>{css}</style>
       <h1>My rides</h1>
       {message && <p className="mr-msg" role="status">{message}</p>}
+      {riding.some(riderNeedsFee) && (
+        <p className="mr-msg mr-pay-nudge" role="status">
+          Pay the 10% platform fee on a confirmed seat to unlock the driver's number.
+          You still pay the driver the listed seat price separately.
+        </p>
+      )}
 
       {/* ---------- DRIVING ---------- */}
       <h2 className="mr-section">Driving</h2>
@@ -426,7 +495,31 @@ export default function MyRides() {
                 </div>
               </div>
 
-              {!left && r.status !== "cancelled" && (
+              {!left && r.status !== "cancelled" && row.status === "pending" && (
+                <p className="mr-fee-note">
+                  Waiting for the driver to accept. After that you'll pay a 10%
+                  platform fee (₹{platformFeeRupees(r.price)}) to unlock their number.
+                </p>
+              )}
+
+              {!left && r.status !== "cancelled" && row.status === "confirmed"
+                && riderNeedsFee(row) && (
+                <div className="mr-contact-wrap">
+                  <p className="mr-fee-note">
+                    Seat ₹{Number(r.price).toFixed(0)} to the driver · platform fee
+                    ₹{platformFeeRupees(r.price)} to unlock contact
+                  </p>
+                  <button className="mr-btn" disabled={busyKey === "pay" + r.id}
+                    onClick={() => payFee(r.id)}>
+                    {busyKey === "pay" + r.id
+                      ? "Opening payment…"
+                      : `Pay ₹${platformFeeRupees(r.price)} to unlock contact`}
+                  </button>
+                </div>
+              )}
+
+              {!left && r.status !== "cancelled" && row.status === "confirmed"
+                && !riderNeedsFee(row) && (
                 <div className="mr-contact-wrap">
                   <button className="mr-link" disabled={busyKey === "contact" + r.id}
                     onClick={() => toggleContacts(r.id)}>
@@ -517,6 +610,8 @@ const css = `
 .mr-msg{background:var(--surface-2);border:1px solid var(--border);
   border-left:3px solid var(--green);color:var(--text);
   border-radius:var(--radius-sm);padding:13px 15px;font-size:13.5px;margin:0 0 10px;line-height:1.45}
+.mr-pay-nudge{border-left-color:var(--amber)}
+.mr-fee-note{font-size:13px;color:var(--text-2);margin:12px 0 10px;line-height:1.45}
 .mr-dim{color:var(--text-2)}
 .mr-small{font-size:12.5px}
 .mr-empty{font-size:13.5px;color:var(--text-2);border:1px dashed var(--border-strong);

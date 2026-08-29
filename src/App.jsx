@@ -45,7 +45,7 @@ function Shell() {
       <LiveNotices />
 
       <main className="app-main">
-        {tab === "rides" && <RidesFeed onOffer={offerFor} />}
+        {tab === "rides" && <RidesFeed onOffer={offerFor} onBooked={() => setTab("myrides")} />}
         {tab === "post" && (
           <PostRide prefill={prefill} onPrefillUsed={() => setPrefill(null)}
             onPosted={() => setTab("myrides")} />
