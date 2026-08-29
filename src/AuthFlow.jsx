@@ -31,7 +31,8 @@ export default function AuthFlow({ children }) {
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
       setSession(data.session);
-      data.session ? checkProfile(data.session.user.id) : setStep("landing");
+      if (data.session) checkProfile(data.session.user.id);
+      else setStep("landing");
     });
     const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => setSession(s));
     return () => sub.subscription.unsubscribe();

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { supabase } from "./supabaseClient";
 import { CAMPUS_LOCATIONS } from "./locations";
 
@@ -50,6 +50,9 @@ export default function PostRide({ onPosted, prefill, onPrefillUsed }) {
     })();
   }, []);
 
+  const onPrefillUsedRef = useRef(onPrefillUsed);
+  onPrefillUsedRef.current = onPrefillUsed;
+
   // someone tapped "Offer a ride" on a request in the feed
   useEffect(() => {
     if (!prefill) return;
@@ -61,7 +64,7 @@ export default function PostRide({ onPosted, prefill, onPrefillUsed }) {
       date: prefill.date ?? f.date,
     }));
     setError("");
-    onPrefillUsed?.();
+    onPrefillUsedRef.current?.();
   }, [prefill]);
 
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
@@ -181,6 +184,9 @@ export default function PostRide({ onPosted, prefill, onPrefillUsed }) {
             </div>
           )}
         </div>
+        {offering && (
+          <p className="pr-hint">Riders pay a 10% platform fee to unlock your number. They still pay you this amount separately.</p>
+        )}
 
         {offering && (
           <>

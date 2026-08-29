@@ -8,7 +8,10 @@ Students post rides (e.g. Main Gate → Panchkula) and other students claim seat
 - **Frontend:** React 18, Vite, plain JSX (no TypeScript), inline `<style>` blocks per component — no CSS framework
 - **Backend:** Supabase (Postgres + Auth + RLS). Project: "Chitkara car pool"
 - **Lint:** oxlint (`npm run lint`)
-- **Env:** `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` in `.env` (gitignored)
+- **Env:** `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` in `.env` (gitignored).
+  Optional: `VITE_RAZORPAY_KEY_ID` (Checkout also receives `key_id` from the
+  create-order function). Server-only Edge Function secrets:
+  `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`.
 
 ## Auth
 
@@ -42,6 +45,8 @@ mirrored in `supabase/migrations/`. Run in order:
 | `09_ride_requests_and_rls` | ride_requests table + RLS — the reverse board |
 | `10_vehicle_and_public_profile` | rides.car_model/car_color, public_profiles.created_at |
 | `11_booking_approval_and_reviews` | instant_book, passenger status, respond_booking, review comments |
+| `12_realtime_publication` | replica identity + supabase_realtime for live seats/bookings |
+| `13_platform_fee` | rider 10% fee, payments table, contacts gated until paid |
 | `99_scratch_debug` | throwaway queries — reuse, never rename |
 
 ### Schema
@@ -52,11 +57,13 @@ users             id, email, phone, name, branch, year, gender,
 rides             id, driver_id, "from", "to", date, time,
                   seats_total, seats_left, price, note, status,
                   women_only, car_model, car_color, instant_book, created_at
-ride_passengers   id, ride_id, user_id, joined_at, left_at
+ride_passengers   id, ride_id, user_id, joined_at, left_at, status, fee_paid_at
 ride_requests     id, rider_id, "from", "to", date, time, seats_needed,
                   note, status, created_at
 ratings           id, ride_id, rater_id, rated_id, stars, created_at
 reports           id, reporter_id, reported_id, reason, ride_id, created_at
+payments          id, passenger_id, ride_id, user_id, amount_paise,
+                  razorpay_order_id, razorpay_payment_id, status, created_at
 ```
 
 `rides.status` is one of `open | full | completed | cancelled`.
@@ -77,8 +84,9 @@ reports           id, reporter_id, reported_id, reason, ride_id, created_at
   no email, no phone.
 - **Phone is revealed only through `get_ride_contacts(ride)`.** Phone stays out
   of `public_profiles`; this `security definer` RPC is the one scoped path —
-  the driver gets active passengers' numbers, a passenger gets the driver's,
-  and only for a ride they're actually on. MyRides surfaces it as call/WhatsApp.
+  the driver gets confirmed passengers' numbers; a passenger gets the driver's
+  only after the booking is `confirmed` and the 10% platform fee is paid
+  (₹0 rides skip the fee). MyRides surfaces it as call/WhatsApp.
 - **`rides.from` and `rides.to` are reserved SQL keywords.** Quote them in raw
   SQL (`"from"`). The JS client is fine with `.select('from, to')`.
 - **Rides are never deleted, only cancelled** (`status = 'cancelled'`), so
@@ -100,6 +108,8 @@ reports           id, reporter_id, reported_id, reason, ride_id, created_at
 ```
 src/
   supabaseClient.js   Supabase client + isAllowedEmail() + ALLOWED_DOMAIN
+  useTableRealtime.js postgres_changes hook + debounce
+  LiveNotices.jsx     in-app toasts for joins / booking replies
   Landing.jsx         pre-login marketing splash — decorative, all CTAs lead into AuthFlow
   AuthFlow.jsx        landing + 3-step auth gate, wraps the app
   App.jsx             <AuthFlow><Shell/></AuthFlow> — bottom tab-bar shell
@@ -107,9 +117,11 @@ src/
   UserProfile.jsx     tappable public profile modal (reads public_profiles only)
   locations.js        CAMPUS_LOCATIONS presets for datalist autocomplete
   PostRide.jsx        post-a-ride form, inserts into rides (Post tab)
-  MyRides.jsx         driving + riding, cancel/complete/leave, rate, report
+  MyRides.jsx         driving + riding, cancel/complete/leave, rate, report, pay fee
+  platformFee.js      10% fee helper + Razorpay Checkout loader
   Profile.jsx         view/edit own profile + rating, sign out
 supabase/migrations/  the numbered .sql files
+supabase/functions/   create-razorpay-order, verify-razorpay-payment, razorpay-webhook
 ```
 
 Navigation is a 4-tab bottom bar in `App.jsx` (Shell): Rides / Post /
@@ -155,8 +167,19 @@ unique index so they may request again) and returns the seat.
 
 `ride_passengers.status` is `pending | confirmed | declined`. Anything that
 means "really on this ride" must filter `status = 'confirmed'` —
-`get_ride_contacts()` and `rate_user()` both do. A pending rider can still see
-the *driver's* number, but the driver only sees people they accepted.
+`get_ride_contacts()` and `rate_user()` both do. A pending rider cannot see
+the driver's number. After confirm they pay a **10% platform fee** (min ₹1;
+free seats skip it) via Razorpay; `fee_paid_at` is set by Edge Functions
+only. The listed price is still settled with the driver off-app.
+
+## Platform fee (rider 10%)
+
+- Formula: `max(1, round(price * 0.10))` rupees when `price > 0`.
+- Charge once per confirmed `ride_passengers` row, after accept / instant book.
+- Drivers are not charged. `payments` has select-own RLS; no client writes.
+- Deploy: run `13_platform_fee.sql`, `supabase functions deploy` (webhook with
+  `--no-verify-jwt`), set Razorpay secrets, point the Razorpay webhook at
+  `/functions/v1/razorpay-webhook` (`payment.captured`).
 
 ## Ratings & reports (built)
 
@@ -175,9 +198,9 @@ the *driver's* number, but the driver only sees people they accepted.
 
 ## Next up
 
-1. Realtime seat updates (Supabase channels) so the feed reflects joins live.
-2. Admin/moderation view over `reports` (service-role dashboard, not client).
-3. Push/email notification when your ride fills or someone joins.
+1. Admin/moderation view over `reports` (service-role dashboard, not client).
+2. Push/email notification when your ride fills or someone joins (in-app toasts already fire on join/approval).
+3. ID verification for women-only rides — gender is currently self-set.
 
 ## Style notes
 

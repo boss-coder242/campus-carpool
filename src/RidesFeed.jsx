@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { supabase } from "./supabaseClient";
 import { CAMPUS_LOCATIONS } from "./locations";
 import UserProfile from "./UserProfile";
+import { debounce, useTableRealtime } from "./useTableRealtime";
+import { platformFeeRupees } from "./platformFee";
 
-export default function RidesFeed({ onOffer }) {
+export default function RidesFeed({ onOffer, onBooked }) {
   const [view, setView] = useState("rides"); // rides | requests
   const [requests, setRequests] = useState([]);
   const [riders, setRiders] = useState({});  // id -> public profile
@@ -35,6 +37,23 @@ export default function RidesFeed({ onOffer }) {
     loadMyseats();
     loadRequests();
   }, []);
+
+  const refreshFeed = useMemo(
+    () => debounce((table) => {
+      if (table === "ride_requests") loadRequests();
+      else {
+        loadRides({ quiet: true });
+        loadMyseats();
+      }
+    }, 350),
+    [],
+  );
+
+  useTableRealtime(["rides", "ride_requests", "ride_passengers"], (payload) => {
+    refreshFeed(payload.table);
+  });
+
+  useEffect(() => () => refreshFeed.cancel(), [refreshFeed]);
 
   // Riders are fetched separately rather than embedded — PostgREST can't
   // always infer the FK through the public_profiles view (see CLAUDE.md).
@@ -69,8 +88,8 @@ export default function RidesFeed({ onOffer }) {
     loadRequests();
   }
 
-  async function loadRides() {
-    setLoading(true);
+  async function loadRides({ quiet } = {}) {
+    if (!quiet) setLoading(true);
     const { data, error } = await supabase
       .from("rides")
       .select(`
@@ -104,9 +123,12 @@ export default function RidesFeed({ onOffer }) {
     setJoiningId(null);
     if (error) { setMessage(error.message); return; }
     const r = rides.find((x) => x.id === rideId);
-    setMessage(r && r.instant_book === false
-      ? "Request sent. You'll hold the seat until the driver replies."
-      : "Seat booked. Check My Rides for the driver's number.");
+    if (r && r.instant_book === false) {
+      setMessage("Request sent. You'll hold the seat until the driver replies.");
+    } else {
+      setMessage("Seat booked. Pay the 10% platform fee in My Rides to unlock the driver's number.");
+      onBooked?.();
+    }
     loadRides();
     loadMyseats();
   }
@@ -186,7 +208,7 @@ export default function RidesFeed({ onOffer }) {
             {showingRides && !searched
               ? "Search a route to see who's driving."
               : loading && showingRides ? "Loading…"
-              : `${count} ${showingRides ? "ride" : "request"}${count === 1 ? "" : "s"} ${showingRides ? "available" : "open"}`}
+              : `${count} ${showingRides ? "ride" : "request"}${count === 1 ? "" : "s"} ${showingRides ? "available" : "open"} · live`}
           </p>
         </div>
         <button className="rf-refresh" onClick={loadRides} aria-label="Refresh">
@@ -384,6 +406,9 @@ export default function RidesFeed({ onOffer }) {
                 </div>
                 <div className="rf-price">
                   <span className="rf-cur">₹</span>{Number(r.price).toFixed(0)}
+                  {platformFeeRupees(r.price) > 0 && (
+                    <div className="rf-fee">+ ₹{platformFeeRupees(r.price)} fee</div>
+                  )}
                 </div>
               </div>
 
@@ -511,7 +536,8 @@ const css = `
 .rf-place{font-size:15.5px;font-weight:600;padding-bottom:14px;line-height:1.25;
   overflow:hidden;text-overflow:ellipsis}
 .rf-leg:last-child .rf-place{padding-bottom:0}
-.rf-price{font-size:26px;font-weight:800;letter-spacing:-.04em;white-space:nowrap}
+.rf-price{font-size:26px;font-weight:800;letter-spacing:-.04em;white-space:nowrap;text-align:right}
+.rf-fee{font-size:11px;font-weight:600;color:var(--text-3);letter-spacing:0;margin-top:2px}
 .rf-cur{font-size:17px;font-weight:700;margin-right:1px}
 
 .rf-meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:16px}
